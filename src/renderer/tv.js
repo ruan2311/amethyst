@@ -219,13 +219,7 @@
   }
 
   // ---------- YouTube na TV ----------
-  // Deixa só o player do YouTube, ocupando a tela inteira.
-  const YT_CSS = `
-    #masthead-container, ytd-masthead, #secondary, #below, #related, ytd-comments, tp-yt-app-drawer, #guide,
-    ytd-mini-guide-renderer, .ytp-chrome-top, .ytp-pause-overlay { display: none !important; }
-    html, body { overflow: hidden !important; background: #000 !important; }
-    #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 99999 !important; background: #000 !important; }
-    #movie_player video.html5-main-video { width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important; object-fit: contain !important; }`;
+  const YT = window.AmethystYT;
   function youtube(c) {
     clearInterval(T.introTimer); clearTimeout(T.resultTimer);
     video.pause();
@@ -240,25 +234,24 @@
     const w = document.createElement('webview');
     w.setAttribute('partition', 'persist:youtube');
     w.setAttribute('src', c.url);
-    w.addEventListener('dom-ready', () => { w.insertCSS(YT_CSS); w.setAudioMuted(false); });
+    w.addEventListener('dom-ready', () => {
+      w.insertCSS(YT.CSS); w.setAudioMuted(false);
+      if (c.volume != null) w.executeJavaScript(YT.cmd('volume', c.volume)).catch(() => {});
+    });
     $('ytwrap').appendChild(w);
     T.yt = w;
     // Conta ao notebook onde o vídeo está: ele pergunta a nota no fim e mostra o resultado quando acaba.
     clearInterval(T.ytTimer);
     T.ytTimer = setInterval(() => {
       if (T.yt !== w) return clearInterval(T.ytTimer);
-      w.executeJavaScript(YT_STATE).then((st) => {
+      w.executeJavaScript(YT.STATE).then((st) => {
         T.ytPlaying = !!st && !st.paused && !st.ad && !st.ended; // a barra só anda com o vídeo tocando
         if (st) bridge.emit(Object.assign({ type: 'ytstate' }, st));
       }).catch(() => {});
     }, 500);
   }
-  const YT_STATE = "(()=>{const v=document.querySelector('video.html5-main-video')||document.querySelector('video'),p=document.querySelector('#movie_player');" +
-    "return v?{t:v.currentTime,d:v.duration||0,ended:v.ended,paused:v.paused,ad:!!(p&&p.classList.contains('ad-showing'))}:null})()";
-  function ytCmd(action) {
-    if (!T.yt) return;
-    const js = action === 'toggle' ? "(()=>{const v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}})()"
-      : action === 'restart' ? "(()=>{const v=document.querySelector('video');if(v){v.currentTime=0;v.play();}})()" : '';
+  function ytCmd(action, v) {
+    const js = T.yt && YT.cmd(action, v);
     if (js) T.yt.executeJavaScript(js).catch(() => {});
   }
 
@@ -286,7 +279,7 @@
       case 'queue': T.queue = c.queue || []; T.history = c.history || []; if (T.screen === 'idle') renderIdle(); return;
       case 'idle': setLyrics(null); clearInterval(T.introTimer); video.pause(); video.removeAttribute('src'); video.load(); show('idle'); return renderIdle();
       case 'yt': return youtube(c);
-      case 'ytcmd': return ytCmd(c.action);
+      case 'ytcmd': return ytCmd(c.action, c.v);
       case 'bars': if (T.screen === 'yt') bars(c.on); return;
     }
   });

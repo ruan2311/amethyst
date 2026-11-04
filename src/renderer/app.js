@@ -25,7 +25,7 @@
 
   const S = {
     lib: null, view: 'library', tab: 'artists', artist: null, genre: null, coll: null, query: '',
-    queue: [], current: null, mode: 'mic', lastResult: null, micOk: false, ytScoring: false, ytTitle: '',
+    queue: [], current: null, mode: 'mic', lastResult: null, micOk: false, singing: false, ytTitle: '',
     tv: false, tvExternal: false, tvT: 0, tvD: 0, tvPaused: true, ytOnTv: false
   };
   const scorer = new VoiceScorer();
@@ -48,7 +48,9 @@
   const genreOf = (s) => s.genre || (S.lib.artists[s.artist] && S.lib.artists[s.artist].genre) || NO_GENRE;
   const thumbUrl = (s) => `media://thumb/${s.id}?v=${Math.round(s.mtime || 0)}`;
   // Capa como <img loading=lazy>: só baixa a miniatura quando ela aparece na tela.
-  const coverHTML = (s, extra = '') => s.thumb
+  const coverHTML = (s, extra = '') => s.ytId
+    ? `<span class="cov"${extra}><img src="https://i.ytimg.com/vi/${s.ytId}/mqdefault.jpg" loading="lazy" decoding="async" alt=""></span>`
+    : s.thumb
     ? `<span class="cov"${extra}><img src="${thumbUrl(s)}" loading="lazy" decoding="async" alt=""></span>`
     : `<span class="cov"${extra} style="background:${gradOf(s.artist)}">${esc(initials(s.artist))}</span>`;
   let byIdFor = null, byId = new Map();
@@ -83,15 +85,14 @@
   // ---------- navegação ----------
   const cele = window.AmethystCelebrate.create($('rCele')); // festa da nota (tela de resultado)
   function go(view) {
-    if (S.view === 'youtube' && view !== 'youtube' && S.ytScoring) ytScoreStop(false);
     // Saindo da aba YouTube: pausa o vídeo de lá para não gastar processador escondido.
-    if (S.view === 'youtube' && view !== 'youtube' && webview) webview.executeJavaScript("document.querySelectorAll('video').forEach((v)=>v.pause())").catch(() => {});
+    if (S.view === 'youtube' && view !== 'youtube') ytPauseBrowse();
     S.view = view;
     if (view !== 'score') cele.stop();
     for (const v of ['library', 'youtube', 'player', 'score', 'settings']) $('v-' + v).hidden = v !== view;
     document.querySelectorAll('.nav[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === view || (view === 'score' && b.dataset.nav === 'player')));
     document.querySelectorAll('.nav[data-coll]').forEach((b) => b.classList.toggle('on', view === 'library' && S.coll === b.dataset.coll));
-    if (view === 'youtube') { ensureWebview(); $('ytKaraoke').checked = S.lib.settings.ytKaraoke !== false; renderYtBars(); }
+    if (view === 'youtube') { ensureWebview(); $('ytKaraoke').checked = S.lib.settings.ytKaraoke !== false; renderYtBars(); renderYtMute(); }
     if (view === 'settings') renderSettings();
     if (view === 'library') renderLibrary();
     $('app').querySelector('.main').scrollTop = 0;
@@ -239,7 +240,7 @@
     if (!S.queue.length) { toast('A fila está vazia'); return; }
     const q = S.queue.shift();
     renderQueue();
-    if (q.song.yt) return playYoutube(q.song, q.singer);
+    if (q.song.yt) return startYoutube(q.song, q.singer);
     startSong(q.song, q.singer);
   }
 
@@ -266,6 +267,7 @@
     $('micPanel').hidden = mode !== 'mic';
     $('fakePanel').hidden = mode !== 'fake';
     $('manualPanel').hidden = mode !== 'manual';
+    $('preScoreBtn').hidden = mode !== 'manual' || !S.current;
   }
 
   // ---------- modo sem detecção ----------
@@ -296,7 +298,14 @@
   function pickScore(v) {
     sim.chosen = v;
     hideScoreBar();
+    renderPreScore();
     toast(`Nota ${fmtScore(v)}% guardada para o fim da música`);
+  }
+  // Botão "Definir nota" ao lado de Finalizar (modo sem detecção): mostra a nota já escolhida.
+  function renderPreScore() {
+    const b = $('preScoreBtn');
+    b.textContent = sim.chosen == null ? 'Definir nota' : `Nota definida: ${fmtScore(sim.chosen)}%`;
+    b.classList.toggle('on', sim.chosen != null);
   }
   // Campo livre: aceita nota quebrada com vírgula ou ponto (87,5 ou 87.5) e envia no Enter.
   $('sbInput').addEventListener('keydown', (e) => {
@@ -531,7 +540,9 @@
   }
 
   async function startSong(song, singer) {
+    stageStop();
     S.current = { song, singer: singer || singerName(), youtube: false };
+    S.singing = true; S.ytOnTv = false; renderYtMute(); renderStage();
     $('pSinger').textContent = S.current.singer;
     $('pTitle').textContent = song.title;
     $('pArtist').textContent = '— ' + song.artist;
@@ -542,7 +553,7 @@
     if (mode === 'mic' && !(await ensureMic())) { mode = 'fake'; toast('Microfone não encontrado: usando o modo sorteio'); }
     setMode(mode);
     S.ytOnTv = false;
-    sim.reset(); hideScoreBar(); kbars.reset(); $('kbInfo').textContent = '';
+    sim.reset(); hideScoreBar(); kbars.reset(); $('kbInfo').textContent = ''; renderPreScore();
     scorer.begin();
     await P.load(song, 0, true);
     applyMelody(song);
@@ -569,15 +580,24 @@
       if (startAt) video.addEventListener('loadedmetadata', () => { video.currentTime = startAt; }, { once: true });
       try { await video.play(); } catch { /* erro tratado no evento */ }
     },
-    get paused() { return S.tv ? S.tvPaused : video.paused; },
-    get time() { return S.tv ? S.tvT : video.currentTime; },
-    get duration() { return S.tv ? S.tvD : video.duration; },
-    play() { if (S.tv) api.tvCmd({ type: 'play' }); else video.play().catch(() => {}); },
-    pause() { if (S.tv) api.tvCmd({ type: 'pause' }); else video.pause(); },
+    // Música do YouTube: os mesmos comandos vão para o player do YouTube (no Palco ou na TV).
+    get paused() { return ytNow() ? !S.ytPlaying : S.tv ? S.tvPaused : video.paused; },
+    get time() {
+      if (ytNow()) return S.yt ? S.yt.t + (S.ytPlaying ? (performance.now() - S.ytAt) / 1000 : 0) : 0;
+      return S.tv ? S.tvT : video.currentTime;
+    },
+    get duration() { return ytNow() ? (S.yt && !S.yt.ad ? S.yt.d : 0) : S.tv ? S.tvD : video.duration; },
+    play() { if (ytNow()) ytCmd('play'); else if (S.tv) api.tvCmd({ type: 'play' }); else video.play().catch(() => {}); },
+    pause() { if (ytNow()) ytCmd('pause'); else if (S.tv) api.tvCmd({ type: 'pause' }); else video.pause(); },
     toggle() { if (P.paused) P.play(); else P.pause(); },
-    seek(t) { t = Math.max(0, Math.min(t, (P.duration || 0) - 0.5)); if (S.tv) api.tvCmd({ type: 'seek', t }); else video.currentTime = t; },
-    volume(v) { video.volume = v; if (S.tv) api.tvCmd({ type: 'volume', v }); }
+    seek(t) {
+      t = Math.max(0, Math.min(t, (P.duration || 0) - 0.5));
+      if (ytNow()) { ytCmd('seek', t); if (S.yt) { S.yt.t = t; S.ytAt = performance.now(); } return; }
+      if (S.tv) api.tvCmd({ type: 'seek', t }); else video.currentTime = t;
+    },
+    volume(v) { video.volume = v; if (ytNow()) ytCmd('volume', v); else if (S.tv) api.tvCmd({ type: 'volume', v }); }
   };
+  const ytNow = () => !!(S.current && S.current.youtube);
 
   const previewOn = () => S.lib.settings.preview !== false;
   // Notebook minimizado no modo TV: a prévia para de decodificar (a TV continua normal).
@@ -598,11 +618,11 @@
     if (d - t < 25 && S.queue.length) { hn.hidden = false; hn.textContent = `Próximo: ${S.queue[0].singer} · ${S.queue[0].song.title}`; } else hn.hidden = true;
   }
 
-  video.addEventListener('play', () => { if (!S.tv) onPlay(); });
-  video.addEventListener('pause', () => { if (!S.tv) onPause(); });
-  video.addEventListener('ended', () => { if (!S.tv) finish(); });
+  video.addEventListener('play', () => { if (!S.tv && !ytNow()) onPlay(); });
+  video.addEventListener('pause', () => { if (!S.tv && !ytNow()) onPause(); });
+  video.addEventListener('ended', () => { if (!S.tv && !ytNow()) finish(); });
   video.addEventListener('error', () => { if (!S.tv && video.getAttribute('src')) onError(); });
-  video.addEventListener('timeupdate', () => { if (!S.tv) onTime(video.currentTime, video.duration); });
+  video.addEventListener('timeupdate', () => { if (!S.tv && !ytNow()) onTime(video.currentTime, video.duration); });
   $('seek').addEventListener('click', (e) => {
     if (!P.duration) return;
     const r = e.currentTarget.getBoundingClientRect();
@@ -628,9 +648,8 @@
     b.classList.toggle('on', S.tv);
     $('tvBtnText').textContent = S.tv ? 'TV ligada' : 'Tela da TV';
     $('tvBtnSub').textContent = S.tv ? (st && st.fullscreen ? 'em tela cheia' : 'em janela') : (S.tvExternal ? 'TV detectada' : 'sem segunda tela');
-    $('onTv').hidden = !S.tv;
-    $('ytTvBox').hidden = !S.tv;
     $('rTvIdle').hidden = !S.tv;
+    renderStage();
     if (S.view === 'settings') renderDisplays();
   }
   api.onTvStatus((st) => {
@@ -639,6 +658,8 @@
       // TV fechada: a música continua aqui no notebook, do mesmo ponto.
       S.tv = false;
       video.muted = false;
+      // YouTube que estava na TV volta a tocar aqui no Palco, do mesmo ponto.
+      if (S.singing && ytNow() && S.ytOnTv) { S.ytOnTv = false; stageLoad(YT.url(S.current.song.ytId, P.time)); }
       if (S.current && !S.current.youtube && S.view !== 'score' && S.tvD) {
         if (!video.getAttribute('src')) video.src = `media://video/${S.current.song.id}`;
         video.currentTime = S.tvT;
@@ -651,8 +672,10 @@
   api.onTvEvent((e) => {
     if (e.type === 'ready') {
       S.tv = true;
-      renderTvButton({ fullscreen: false });
       tvQueue();
+      // YouTube tocando no Palco passa para a TV do mesmo ponto.
+      if (S.singing && ytNow() && !S.ytOnTv) { const t = P.time; stageStop(); ytSendToTv(t); }
+      renderTvButton({ fullscreen: false });
       // Se já havia música tocando aqui, ela passa para a TV do mesmo ponto.
       if (S.current && !S.current.youtube && S.view === 'player' && video.getAttribute('src')) {
         const wasPaused = video.paused;
@@ -668,9 +691,9 @@
     }
     if (!S.tv) return;
     switch (e.type) {
-      case 'play': S.tvPaused = false; if (video.getAttribute('src') && !document.hidden) video.play().catch(() => {}); return onPlay();
-      case 'pause': S.tvPaused = true; video.pause(); return onPause();
-      case 'ended': return finish();
+      case 'play': if (ytNow()) return; S.tvPaused = false; if (video.getAttribute('src') && !document.hidden) video.play().catch(() => {}); return onPlay();
+      case 'pause': if (ytNow()) return; S.tvPaused = true; video.pause(); return onPause();
+      case 'ended': return !ytNow() && finish();
       case 'ytstate': return S.ytOnTv && ytState(e);
       case 'error': return onError();
       case 'state':
@@ -693,16 +716,15 @@
     tickLyrics();
     scorer.monitor = !document.hidden && (S.view === 'settings' || (S.view === 'player' && S.mode === 'mic'));
     if (S.mode === 'manual' && S.current && S.view !== 'score') {
-      const playing = S.current.youtube ? S.ytScoring && S.ytPlaying : !P.paused;
+      const playing = !P.paused;
       if (playing) sim.step();
       kbars.playing = playing;
       kbars.skill = Math.max(0.3, sim.total / 100);
       const total = Math.round(sim.total);
       if (S.view === 'player') { setText('manTotal', total); if (document.fullscreenElement) setText('hudScore', total + '%'); }
-      if (S.view === 'youtube' && S.ytScoring) setText('ytLive', total + '%');
       if (S.tv && (!S.current.youtube || S.ytOnTv) && (tvTick++ & 1) === 0) api.tvCmd({ type: 'live', total, midi: playing ? sim.midi() : null });
       // Faltando 1 minuto (ou na metade, se a música for curta), pergunta a nota. Uma vez por música.
-      if (!S.current.youtube && !sim.asked && P.duration > 20 && P.duration - P.time < Math.min(60, P.duration / 2)) askScore();
+      if (!sim.asked && P.duration > 20 && P.duration - P.time < Math.min(60, P.duration / 2)) askScore();
       return;
     }
     if (!scorer.ready) return;
@@ -722,7 +744,6 @@
       const last = scorer.trail[scorer.trail.length - 1];
       api.tvCmd({ type: 'live', total: m.total, midi: last == null ? null : last });
     }
-    if (S.view === 'youtube' && S.ytScoring) setText('ytLive', m.total + '%');
     if (S.view === 'settings') { setWidth('testLevel', Math.round(scorer.level * 100)); setText('testNote', scorer.note); }
   }, 80);
 
@@ -737,8 +758,10 @@
     if (S.mode === 'manual') r = { total: sim.chosen, tune: near(sim.chosen, -6, 6), presence: near(sim.chosen, -3, 8), stab: near(sim.chosen, -8, 5), fake: false, manual: true };
     else if (S.mode === 'fake') r = { total: rnd(62, 100), fake: true };
     else { const m = scorer.metrics(); r = { total: m.total, tune: m.tune, presence: m.presence, stab: m.stab, fake: false }; }
-    if (!cur.youtube) { P.pause(); video.pause(); if (document.fullscreenElement) document.exitFullscreen(); }
+    if (cur.youtube) stageStop(); else { P.pause(); video.pause(); }
+    if (document.fullscreenElement) document.exitFullscreen();
     scorer.pause();
+    S.singing = false; renderYtMute();
     r.singer = cur.singer; r.title = cur.song.title; r.artist = cur.song.artist;
     S.lastResult = r;
     if (S.tv) api.tvCmd({ type: 'result', r });
@@ -760,7 +783,6 @@
     $('rNote').textContent = r.fake ? 'Nota sorteada (modo sorteio)' : r.manual ? 'Nota escolhida por você (modo sem detecção)' : 'Nota calculada pelo microfone';
     $('rNext').hidden = !S.queue.length;
     if (S.queue.length) $('rNext').textContent = `Próximo: ${S.queue[0].singer} · ${S.queue[0].song.title}`;
-    $('rAgain').hidden = !!(S.current && S.current.youtube);
     // Contagem animada até a nota final.
     const t0 = performance.now(), dur = r.fake ? 2200 : 1400;
     (function anim(t) {
@@ -777,6 +799,9 @@
   }
 
   // ---------- YouTube ----------
+  // Duas páginas do YouTube: a da aba YouTube (para procurar e montar a fila) e a do Palco
+  // (só o player, toca a música da vez). Assim dá para procurar a próxima enquanto alguém canta.
+  const YT = window.AmethystYT;
   let webview = null;
   function ensureWebview() {
     if (webview) return;
@@ -784,10 +809,40 @@
     webview.setAttribute('src', 'https://www.youtube.com/');
     webview.setAttribute('partition', 'persist:youtube');
     webview.setAttribute('allowpopups', '');
-    webview.addEventListener('page-title-updated', (e) => { S.ytTitle = e.title.replace(/\s*-\s*YouTube\s*$/, ''); });
-    webview.addEventListener('dom-ready', () => { webview.ready = true; });
+    webview.addEventListener('page-title-updated', (e) => { S.ytTitle = e.title.replace(/\s*-\s*YouTube\s*$/, '').replace(/^\(\d+\+?\)\s*/, ''); });
+    webview.addEventListener('dom-ready', () => {
+      webview.ready = true;
+      webview.insertCSS(ADD_CSS).catch(() => {});
+      webview.executeJavaScript(ADD_JS).catch(() => {});
+      renderYtMute();
+    });
+    // Botão "+ Fila" clicado dentro da página do YouTube.
+    webview.addEventListener('console-message', (e) => {
+      const m = String(e.message || '');
+      if (!m.startsWith('__AMQ__')) return;
+      try { const d = JSON.parse(m.slice(7)); ytEnqueueId(d.id, d.title); } catch { /* mensagem quebrada */ }
+    });
     $('webwrap').appendChild(webview);
   }
+  // "+ Fila" em cima de cada vídeo das listas do YouTube (busca, início, relacionados, shorts).
+  const ADD_CSS = `.amq-add{position:absolute;z-index:2147483000;top:8px;left:8px;padding:6px 12px;border:0;border-radius:99px;cursor:pointer;
+    font:600 13px/1 Roboto,Arial,sans-serif;color:#fff;background:linear-gradient(120deg,#5b2cff,#ff2d55);box-shadow:0 4px 14px rgba(0,0,0,.45);opacity:.92}
+    .amq-add:hover{opacity:1;transform:scale(1.05)}.amq-add.ok{background:#1db954}`;
+  const ADD_JS = `(()=>{if(window.__amq)return 1;window.__amq=1;
+    const idOf=(h)=>{const m=String(h||'').match(/(?:[?&]v=|\\/shorts\\/)([\\w-]{11})/);return m&&m[1];};
+    const box='ytd-video-renderer,ytd-rich-item-renderer,ytd-compact-video-renderer,ytd-grid-video-renderer,ytd-playlist-video-renderer,ytd-playlist-panel-video-renderer,yt-lockup-view-model,ytd-reel-item-renderer,ytm-shorts-lockup-view-model,ytd-rich-grid-media';
+    const titleNear=(a)=>{const r=a.closest(box);const t=r&&r.querySelector('#video-title,h3 a,h3,[title]');return ((t&&(t.getAttribute('title')||t.textContent))||a.getAttribute('title')||a.getAttribute('aria-label')||'').trim().replace(/\\s+/g,' ');};
+    const scan=()=>{document.querySelectorAll('a[href*="/watch?v="],a[href*="/shorts/"]').forEach((a)=>{
+      if(a.__amq||a.closest('#movie_player')||!a.querySelector('img,yt-image,yt-thumbnail-view-model'))return;a.__amq=1;
+      const b=document.createElement('button');b.type='button';b.className='amq-add';b.textContent='+ Fila';b.title='Pôr na fila do Amethyst';
+      if(getComputedStyle(a).position==='static')a.style.position='relative';a.appendChild(b);});};
+    const stop=(e)=>{if(e.target.closest&&e.target.closest('.amq-add')){e.preventDefault();e.stopImmediatePropagation();return true;}};
+    ['mousedown','mouseup','pointerdown','pointerup'].forEach((k)=>window.addEventListener(k,stop,true));
+    window.addEventListener('click',(e)=>{if(!stop(e))return;const b=e.target.closest('.amq-add'),a=b.closest('a'),id=idOf(a&&a.href);
+      if(!id)return;console.log('__AMQ__'+JSON.stringify({id,title:titleNear(a)}));b.textContent='✓ Na fila';b.classList.add('ok');
+      setTimeout(()=>{b.textContent='+ Fila';b.classList.remove('ok');},2200);},true);
+    new MutationObserver(()=>{clearTimeout(window.__amqT);window.__amqT=setTimeout(scan,500);}).observe(document.documentElement,{childList:true,subtree:true});
+    scan();return 1;})()`;
   // Abre um endereço no YouTube daqui (antes da página carregar, só troca o src).
   function ytLoad(url) {
     ensureWebview();
@@ -799,101 +854,166 @@
     const add = S.lib.settings.ytKaraoke !== false && !/karaok/i.test(q);
     ytLoad('https://www.youtube.com/results?search_query=' + encodeURIComponent(add ? q + ' karaokê' : q));
   }
-  // "Lady Gaga - Bad Romance (Karaoke Version) | Sing King" → { artist: "Lady Gaga", title: "Bad Romance" }
-  function ytSong(raw) {
-    const t = String(raw || '')
-      .replace(/[\[(【][^\])】]*(karaok|playback|instrumental|lyrics?|letra|vers[aã]o|version|official|oficial|v[ií]deo|audio|áudio|hd|4k)[^\])】]*[\])】]/gi, '')
-      .replace(/\b(karaok[eê]|playback|com letra|with lyrics)\b/gi, '')
-      .replace(/\s*[|｜].*$/, '')
-      .replace(/[\s\-–—]+$/, '').replace(/\s{2,}/g, ' ').trim();
-    const p = t.split(/\s+[-–—]\s+/);
-    return p.length >= 2 ? { artist: p[0], title: p.slice(1).join(' - ') } : { artist: 'YouTube', title: t || 'Música do YouTube' };
+  const ytPauseBrowse = () => { if (webview && webview.ready) webview.executeJavaScript(YT.cmd('pause')).catch(() => {}); };
+  // Aba YouTube sem som enquanto alguém canta (no Palco ou na TV), para não atrapalhar.
+  function renderYtMute() {
+    const mute = !!S.singing;
+    if (webview && webview.ready) webview.setAudioMuted(mute);
+    $('ytMute').hidden = !mute;
   }
-  // Botão "Barra": pontuação ao vivo na TV nos vídeos do YouTube (desligue nos que já têm a letra).
+  // "Lady Gaga - Bad Romance (Karaoke Version) | Sing King" → { artist: "Lady Gaga", title: "Bad Romance" }
+  function ytSong(raw, author) {
+    const t = String(raw || '').replace(/^\(\d+\+?\)\s*/, '')
+      .replace(/[\[(【][^\])】]*(karaok|playback|instrumental|lyrics?|letra|vers[aã]o|version|official|oficial|v[ií]deo|audio|áudio|hd|4k)[^\])】]*[\])】]/gi, '')
+      .replace(/(^|[^\p{L}])(karaok[eê]s?|playback|com letra|with lyrics)(?!\p{L})/giu, '$1')
+      .replace(/\s*[|｜].*$/, '')
+      .replace(/(\s*[-–—]\s*){2,}/g, ' - ').replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+    const p = t.split(/\s+[-–—]\s+/);
+    if (p.length >= 2) return { artist: p[0], title: p.slice(1).join(' - ') };
+    // Sem "Artista - Música" no nome: usa o canal, menos os canais de karaokê.
+    const ch = String(author || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim();
+    const artist = ch && !/karaok|sing king|playback|lyric|letra|cifra|instrumental/i.test(ch) ? ch : 'YouTube';
+    return { artist, title: t || 'Música do YouTube' };
+  }
+  const ytIdOf = (url) => (String(url).match(/(?:[?&]v=|\/shorts\/|youtu\.be\/)([\w-]{11})/) || [])[1];
+  const ytThumb = (id, q = 'mqdefault') => `https://i.ytimg.com/vi/${id}/${q}.jpg`;
+  function ytMakeSong(id, raw) {
+    return Object.assign({ id: 'yt:' + id, ytId: id, yt: YT.url(id) }, ytSong(raw));
+  }
+  // Nome do vídeo pelo YouTube (oEmbed); o que veio da página vale até a resposta chegar.
+  function ytRefine(song) {
+    api.ytInfo(song.ytId).then((info) => {
+      if (!info || !info.title) return;
+      Object.assign(song, ytSong(info.title, info.author));
+      renderQueue();
+      if (S.current && S.current.song === song) fillStageHead();
+    });
+  }
+  function ytEnqueueId(id, title) {
+    if (!id) return;
+    const song = ytMakeSong(id, title);
+    const singer = singerName();
+    S.queue.push({ song, singer });
+    renderQueue();
+    toast(`${song.title} entrou na fila (${singer})`);
+    ytRefine(song);
+  }
+  // Botão "Pôr na fila": o vídeo aberto na aba YouTube.
+  function ytEnqueue() {
+    ensureWebview();
+    const id = ytIdOf(webview.ready ? webview.getURL() : '');
+    if (!id) return toast('Abra um vídeo do YouTube, ou use o botão + Fila em cima dos vídeos da lista', 4500);
+    ytEnqueueId(id, S.ytTitle);
+  }
+  // Botão "Cantar agora": leva o vídeo aberto para o Palco.
+  function ytSing() {
+    ensureWebview();
+    const id = ytIdOf(webview.ready ? webview.getURL() : '');
+    if (!id) return toast('Abra um vídeo do YouTube primeiro');
+    const song = ytMakeSong(id, S.ytTitle);
+    startYoutube(song, singerName());
+    ytRefine(song);
+  }
+  // Botão "Barra": mostra ou esconde a pontuação ao vivo dos vídeos do YouTube (no Palco e na TV).
   const ytBarsOn = () => S.lib.settings.ytBars !== false;
   function renderYtBars() {
-    const b = $('ytBarsBtn'), on = ytBarsOn();
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', on);
+    for (const id of ['ytBarsBtn', 'stageBarsBtn']) {
+      const b = $(id), on = ytBarsOn();
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on);
+    }
+    renderStage();
   }
   async function ytBarsToggle() {
     await saveSettings({ ytBars: !ytBarsOn() });
     renderYtBars();
     if (S.tv) api.tvCmd({ type: 'bars', on: ytBarsOn() });
-    toast(ytBarsOn() ? 'Barra de pontuação ligada na TV' : 'Barra de pontuação desligada (a nota final continua aparecendo)');
+    toast(ytBarsOn() ? 'Pontuação ao vivo ligada nos vídeos do YouTube' : 'Pontuação ao vivo escondida (a nota final continua aparecendo)');
   }
-  const ytIdOf = (url) => (String(url).match(/[?&]v=([\w-]{6,})/) || [])[1];
-  // Põe o vídeo aberto na fila; quando chegar a vez, ele toca sozinho (na TV, se estiver ligada).
-  function ytEnqueue() {
-    ensureWebview();
-    const url = webview.ready ? webview.getURL() : '';
-    const id = ytIdOf(url);
-    if (!id) return toast('Abra um vídeo do YouTube primeiro');
-    const song = Object.assign({ id: 'yt:' + id, yt: 'https://www.youtube.com/watch?v=' + id }, ytSong(S.ytTitle));
-    S.queue.push({ song, singer: singerName() });
-    renderQueue();
-    toast(`${song.title} entrou na fila (${singerName()})`);
+
+  // Música do YouTube no Palco: toca no notebook ou, com a TV ligada, na TV (o Palco mostra a capa).
+  let stageWv = null;
+  function stageLoad(url) {
+    stageStop();
+    const w = document.createElement('webview');
+    w.setAttribute('partition', 'persist:youtube');
+    w.setAttribute('src', url);
+    w.addEventListener('dom-ready', () => {
+      w.insertCSS(YT.CSS).catch(() => {});
+      w.setAudioMuted(false);
+      w.executeJavaScript(YT.cmd('volume', $('volume').value / 100)).catch(() => {});
+    });
+    $('ytStage').appendChild(w);
+    stageWv = w;
   }
-  async function playYoutube(song, singer) {
-    if (S.ytScoring) ytScoreStop(false);
-    go('youtube');
-    await ytLoad(song.yt);
-    await ytStart(singer);
-    Object.assign(S.current.song, { title: song.title, artist: song.artist });
-    if (S.tv) ytToTv();
+  function stageStop() { if (stageWv) { stageWv.remove(); stageWv = null; } }
+  function ytCmd(action, v) {
+    if (S.ytOnTv) return api.tvCmd({ type: 'ytcmd', action, v });
+    if (stageWv) stageWv.executeJavaScript(YT.cmd(action, v)).catch(() => {});
   }
-  async function ytScoreToggle() {
-    if (S.ytScoring) return ytScoreStop(true);
-    return ytStart(singerName());
+  function fillStageHead() {
+    const c = S.current;
+    $('pSinger').textContent = c.singer;
+    $('pTitle').textContent = c.song.title;
+    $('pArtist').textContent = '— ' + c.song.artist;
+    $('hudName').textContent = `${c.singer} · ${c.song.title}`;
   }
-  async function ytStart(singer) {
-    const manual = S.lib.settings.scoreMode === 'manual';
-    if (!manual && !(await ensureMic())) toast('Microfone não encontrado: a nota será sorteada.');
-    if (!video.paused) video.pause();
-    S.ytScoring = true;
-    S.current = { song: ytSong(S.ytTitle), singer, youtube: true };
-    S.ytEnded = false; S.ytPlaying = false;
-    // O vídeo da biblioteca que estava na TV sai de lá (senão continua tocando com a barra dele).
-    if (S.tv && !S.ytOnTv) api.tvCmd({ type: 'idle' });
-    S.mode = manual ? 'manual' : S.micOk ? 'mic' : 'fake';
-    sim.reset();
-    scorer.begin();
-    $('ytLive').hidden = S.mode === 'fake';
-    $('ytScoreBtn').textContent = 'Finalizar e ver nota';
-    toast(manual ? 'Modo sem detecção: dê play e cante. No fim eu pergunto a nota.' : S.micOk ? 'Pontuando! Dê play no vídeo e cante.' : 'Modo sorteio: cante e toque em Finalizar.');
+  // Mostra no Palco o vídeo local, o YouTube daqui ou a capa (YouTube na TV), e os botões de cada caso.
+  function renderStage() {
+    const yt = !!(S.current && S.current.youtube);
+    video.hidden = yt;
+    $('ytStage').hidden = !yt || S.ytOnTv;
+    $('ytCard').hidden = !yt || !S.ytOnTv;
+    if (!yt) $('ytAd').hidden = true;
+    if (yt && S.ytOnTv) $('ytCardImg').src = ytThumb(S.current.song.ytId, 'hqdefault');
+    $('onTv').hidden = !S.tv || yt;
+    $('lyrBtn').hidden = yt;
+    $('stageBarsBtn').hidden = !yt;
+    document.querySelector('.stage').classList.toggle('nopanel', yt && !ytBarsOn());
+    $('preScoreBtn').hidden = S.mode !== 'manual' || !S.current;
   }
-  function ytScoreStop(show) {
-    S.ytScoring = false;
-    $('ytLive').hidden = true;
-    $('ytScoreBtn').textContent = 'Pontuar esta música';
-    if (show) { if (S.current.song.artist === 'YouTube') Object.assign(S.current.song, ytSong(S.ytTitle)); finish(); }
-    else scorer.pause();
+  function ytSendToTv(startAt) {
+    S.ytOnTv = true;
+    const c = S.current;
+    api.tvCmd({ type: 'yt', url: YT.url(c.song.ytId, startAt), singer: c.singer, title: c.song.title, mode: S.mode, bars: ytBarsOn(), volume: $('volume').value / 100 });
   }
-  // Estado do vídeo (daqui ou da TV), ~1x por segundo: pergunta a nota no fim e mostra o resultado quando acaba.
-  const YT_STATE = "(()=>{const v=document.querySelector('video.html5-main-video')||document.querySelector('video'),p=document.querySelector('#movie_player');" +
-    "return v?{t:v.currentTime,d:v.duration||0,ended:v.ended,paused:v.paused,ad:!!(p&&p.classList.contains('ad-showing'))}:null})()";
+  async function startYoutube(song, singer, startAt = 0) {
+    ytPauseBrowse();
+    stageStop();
+    if (S.current && !S.current.youtube) { video.pause(); video.removeAttribute('src'); video.load(); }
+    S.current = { song, singer: singer || singerName(), youtube: true };
+    S.singing = true; renderYtMute();
+    S.yt = null; S.ytPlaying = false; S.ytDone = false; S.ytOnTv = false;
+    fillStageHead();
+    $('playerEmpty').hidden = true; $('playerBox').hidden = false; $('verr').hidden = true;
+    $('tNow').textContent = '0:00'; $('tDur').textContent = '0:00'; $('seekBar').style.width = '0%';
+    showLyrBox(false); setLyrics(null, true);
+    $('syncBar').hidden = true; S.sync = null;
+    go('player');
+    let mode = S.lib.settings.scoreMode || 'mic';
+    if (mode === 'mic' && !(await ensureMic())) { mode = 'fake'; toast('Microfone não encontrado: usando o modo sorteio'); }
+    if (!S.current || S.current.song !== song) return; // trocaram de música enquanto o microfone abria
+    setMode(mode);
+    sim.reset(); hideScoreBar(); kbars.reset(); renderPreScore();
+    $('kbInfo').textContent = 'YouTube: barras simuladas';
+    scorer.begin(); onPause();
+    if (S.tv) ytSendToTv(startAt); else stageLoad(YT.url(song.ytId, startAt));
+    renderStage();
+  }
+  // Estado do vídeo (do Palco ou da TV), 2x por segundo: anda a barra, pergunta a nota e mostra o resultado no fim.
   function ytState(st) {
-    // A barra e a nota ao vivo só andam com o vídeo tocando (pausa, anúncio e fim param tudo).
-    S.ytPlaying = !!st && !st.paused && !st.ad && !st.ended;
-    if (!S.ytScoring || !st || st.ad || S.ytEnded) return;
-    if (S.mode === 'manual' && !sim.asked && st.d > 20 && st.d - st.t < Math.min(60, st.d / 2)) askScore();
-    if (st.d > 5 && (st.ended || st.t >= st.d - 0.4)) { S.ytEnded = true; ytScoreStop(true); }
+    if (!st || !S.current || !S.current.youtube || !S.singing || S.ytDone) return;
+    S.yt = st; S.ytAt = performance.now();
+    const playing = !st.paused && !st.ad && !st.ended; // pausa, anúncio e fim param a barra e a nota
+    if (playing !== S.ytPlaying) { S.ytPlaying = playing; if (playing) onPlay(); else onPause(); }
+    $('ytAd').hidden = !st.ad || S.ytOnTv;
+    if (!st.ad) onTime(st.t, st.d);
+    if (st.d > 5 && !st.ad && (st.ended || st.t >= st.d - 0.4)) { S.ytDone = true; finish(); }
   }
   setInterval(() => {
-    if (!S.ytScoring || S.ytOnTv || !webview || !webview.ready) return;
-    webview.executeJavaScript(YT_STATE).then(ytState).catch(() => {});
+    if (!stageWv || S.ytOnTv || !S.singing) return;
+    stageWv.executeJavaScript(YT.STATE).then(ytState).catch(() => {});
   }, 500);
-  async function ytToTv() {
-    ensureWebview();
-    const url = webview.getURL();
-    if (!/youtube\.com\/watch\?/.test(url)) return toast('Abra um vídeo do YouTube primeiro');
-    webview.executeJavaScript("(()=>{const v=document.querySelector('video');if(v)v.pause();})()").catch(() => {});
-    if (!video.paused) video.pause();
-    if (!S.ytScoring) await ytScoreToggle();
-    S.ytOnTv = true;
-    api.tvCmd({ type: 'yt', url, singer: S.current.singer, title: S.ytTitle, mode: S.mode, bars: ytBarsOn() });
-    toast('Vídeo mandado para a TV');
-  }
   $('ytForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('ytQuery').value.trim(); if (q) ytSearch(q); });
   $('ytKaraoke').addEventListener('change', (e) => saveSettings({ ytKaraoke: e.target.checked }));
 
@@ -1054,7 +1174,7 @@
   const thumbCanvas = document.createElement('canvas');
   thumbCanvas.width = 320; thumbCanvas.height = 180;
   let thumbBusy = false, thumbCursor = 0;
-  const busyPlaying = () => (S.view === 'player' && !P.paused) || S.ytScoring;
+  const busyPlaying = () => S.singing && !P.paused;
   function scheduleThumb(ms = 150) {
     setTimeout(() => (window.requestIdleCallback || setTimeout)(nextThumb, { timeout: 2000 }), ms);
   }
@@ -1166,7 +1286,7 @@
       case 'startQueue': return nextInQueue();
       case 'next': return nextInQueue();
       case 'surprise': { if (!S.lib.songs.length) return toast('Adicione uma pasta de vídeos primeiro'); const ok = S.lib.songs.filter((s) => !s.unsupported); return startSong(ok[Math.floor(Math.random() * ok.length)], singerName()); }
-      case 'again': return S.current && !S.current.youtube && startSong(S.current.song, S.current.singer);
+      case 'again': return S.current && (S.current.youtube ? startYoutube(S.current.song, S.current.singer) : startSong(S.current.song, S.current.singer));
       case 'qRemove': S.queue.splice(+qi.dataset.qi, 1); return renderQueue();
       case 'qUp': { const i = +qi.dataset.qi; [S.queue[i - 1], S.queue[i]] = [S.queue[i], S.queue[i - 1]]; return renderQueue(); }
       case 'playPause': return P.toggle();
@@ -1174,16 +1294,13 @@
       case 'tvToggle': return S.tv ? api.tvClose() : api.tvOpen();
       case 'tvFull': return api.tvFullscreen();
       case 'tvIdle': return S.tv && api.tvCmd({ type: 'idle' });
-      case 'ytToTv': return ytToTv();
-      case 'ytTvToggle': return api.tvCmd({ type: 'ytcmd', action: 'toggle' });
-      case 'ytTvRestart': return api.tvCmd({ type: 'ytcmd', action: 'restart' });
+      case 'ytSing': return ytSing();
       case 'ytEnqueue': return ytEnqueue();
       case 'ytBars': return ytBarsToggle();
       case 'lyrToggle': return toggleLyrics();
       case 'fullscreen': return toggleFullscreen();
       case 'finish': return finish();
       case 'skip': $('verr').hidden = true; return S.queue.length ? nextInQueue() : go('library');
-      case 'ytScoreToggle': return ytScoreToggle();
       case 'addFolder': S.lib = await api.addFolder(); afterScan(); return;
       case 'removeFolder': S.lib = await api.removeFolder(el.dataset.folder); afterScan(); return;
       case 'rescan': S.lib = await api.rescan(); afterScan(); return;

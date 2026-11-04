@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('amethyst', {
   getLyrics: (id) => ipcRenderer.invoke('lyrics:get', id),
   saveLyrics: (id, data) => ipcRenderer.invoke('lyrics:save', id, data),
   fetchLyrics: (id) => ipcRenderer.invoke('lyrics:fetch', id),
+  ytInfo: (id) => ipcRenderer.invoke('yt:info', id),
   showFile: (id) => ipcRenderer.invoke('app:showFile', id),
   version: () => ipcRenderer.invoke('app:version'),
   updateStatus: () => ipcRenderer.invoke('update:status'),

@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' media: data:; media-src media: blob:; font-src 'self'; connect-src 'self' media:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' media: data: https://i.ytimg.com; media-src media: blob:; font-src 'self'; connect-src 'self' media:">
 <title>Amethyst</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -113,16 +113,9 @@
       <form class="search" id="ytForm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input type="text" id="ytQuery" placeholder="Buscar no YouTube" aria-label="Buscar no YouTube"></form>
       <label class="ytk" title="Soma &quot;karaokê&quot; às buscas"><input type="checkbox" id="ytKaraoke"><span>+ karaokê</span></label>
       <button class="btn gho lyrbtn" data-action="ytBars" id="ytBarsBtn" title="Mostra ou esconde a pontuação ao vivo na TV. Desligue em vídeos que já têm a letra (a nota final continua aparecendo)." aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h5M10 6h4M16 10h5M6 15h6M14 17h4"/></svg>Barra</button>
-      <button class="btn gho" data-action="ytEnqueue" title="Põe o vídeo aberto na fila, com o nome de quem vai cantar">Pôr na fila</button>
-      <div class="row-btns" id="ytTvBox" hidden>
-        <button class="btn gho" data-action="ytToTv">Mandar para a TV</button>
-        <button class="ibtn" data-action="ytTvRestart" aria-label="Recomeçar na TV" title="Recomeçar na TV"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
-        <button class="ibtn" data-action="ytTvToggle" aria-label="Pausar ou tocar na TV" title="Pausar/tocar na TV"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 5l9 7-9 7z"/><rect x="15" y="5" width="2.6" height="14" rx="1"/><rect x="19.4" y="5" width="2.6" height="14" rx="1"/></svg></button>
-      </div>
-      <div class="ytscore" id="ytScore">
-        <span class="ytlive" id="ytLive" hidden>0%</span>
-        <button class="btn glow" data-action="ytScoreToggle" id="ytScoreBtn">Pontuar esta música</button>
-      </div>
+      <button class="btn gho" data-action="ytEnqueue" title="Põe o vídeo aberto na fila, com o nome de quem vai cantar. Nas listas do YouTube, use o botão + Fila em cima de cada vídeo.">Pôr na fila</button>
+      <button class="btn glow" data-action="ytSing" title="Leva o vídeo aberto para o Palco (e para a TV, se estiver ligada) e começa a pontuar">Cantar agora</button>
+      <span class="ytmute" id="ytMute" hidden title="Para não atrapalhar quem está cantando">Sem som aqui enquanto alguém canta</span>
     </div>
     <div class="webwrap" id="webwrap"></div>
   </section>
@@ -144,6 +137,9 @@
       <div class="stage">
         <div class="vbox" id="vbox">
           <video id="video" preload="auto"></video>
+          <div class="ytstage" id="ytStage" hidden></div>
+          <div class="ontv" id="ytAd" hidden>Anúncio do YouTube · a pontuação começa junto com a música</div>
+          <div class="ytcard" id="ytCard" hidden><img id="ytCardImg" alt=""><span>Tocando na TV pelo YouTube</span></div>
           <div class="ontv" id="onTv" hidden>Tocando na TV · prévia sem som</div>
           <div class="hud" id="hud">
             <div class="hud-top"><span id="hudName"></span><span class="hud-score" id="hudScore">0%</span></div>
@@ -185,6 +181,8 @@
         <button class="ibtn" data-action="fullscreen" aria-label="Tela cheia (F)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         <label class="vol"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg><input type="range" id="volume" min="0" max="100" value="90" aria-label="Volume da música"></label>
         <span style="flex:1"></span>
+        <button class="btn gho lyrbtn" data-action="ytBars" id="stageBarsBtn" hidden title="Mostra ou esconde a pontuação ao vivo deste vídeo do YouTube (aqui e na TV)" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h5M10 6h4M16 10h5M6 15h6M14 17h4"/></svg>Barra</button>
+        <button class="btn gho" data-action="askScore" id="preScoreBtn" hidden title="Escolha a nota antes do fim da música">Definir nota</button>
         <button class="btn pri" data-action="finish">Finalizar e ver nota</button>
       </div>
       <!-- Letra (videoclipes) -->
@@ -345,6 +343,7 @@
 <script src="lyrics.js"></script>
 <script src="melody-worker.js"></script>
 <script src="celebrate.js"></script>
+<script src="yt.js"></script>
 <script src="changelog.js"></script>
 <script src="app.js"></script>
 </body>

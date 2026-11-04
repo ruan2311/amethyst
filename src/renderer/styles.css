@@ -274,3 +274,11 @@ h1.t{margin:0;font-size:30px;font-weight:700;letter-spacing:-.02em}
 @keyframes ringglow{from{box-shadow:0 0 30px rgba(91,44,255,.45)}to{box-shadow:0 0 60px rgba(124,92,255,.75),0 0 110px rgba(255,45,85,.3)}}
 @keyframes starpop{from{transform:scale(0) rotate(-40deg);opacity:0}}
 @keyframes shimmer{to{background-position:-200% 0}}
+/* YouTube no Palco */
+.ytstage{position:absolute;inset:0;background:#000}
+.ytstage webview{position:absolute;inset:0;width:100%;height:100%}
+.ytcard{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:radial-gradient(60% 60% at 50% 40%,rgba(91,44,255,.22),#000)}
+.ytcard img{width:min(62%,520px);aspect-ratio:16/9;object-fit:cover;border-radius:16px;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 50px rgba(0,0,0,.6)}
+.ytcard span{font-size:14px;color:var(--muted)}
+.ytmute{font-size:13px;color:var(--muted);padding:6px 12px;border-radius:99px;border:1px solid var(--line)}
+.stage.nopanel .panel{display:none}

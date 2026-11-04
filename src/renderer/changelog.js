@@ -3,6 +3,15 @@
 (function () {
   const TAGS = Object.freeze({ new: 'Novo', fix: 'Correção', bug: 'Bug' });
   const LOG = [
+    { version: '1.8.0', date: 'novembro de 2026', items: [
+      ['new', '*YouTube no Palco:* a música do YouTube agora toca no Palco, igual às da biblioteca, com tocar/pausar, recomeçar, pular pela barra de tempo, volume e tela cheia. Com a TV ligada, ela toca na TV e o Palco mostra a capa.'],
+      ['new', '*+ Fila nas listas do YouTube:* cada vídeo da busca, do início e dos relacionados ganha um botão *+ Fila*. Dá para montar a fila sem abrir o vídeo, até enquanto alguém está cantando.'],
+      ['new', '*Definir nota:* no modo sem detecção, o botão ao lado de *Finalizar e ver nota* escolhe a nota antes do fim da música e mostra qual ficou guardada.'],
+      ['bug', 'A pontuação de barra agora aparece nos vídeos do YouTube também no notebook, e o botão *Barra* mostra ou esconde ela no Palco e na TV.'],
+      ['bug', 'Procurar outra música na aba YouTube não derruba mais a música que está tocando. Enquanto alguém canta, a aba YouTube fica sem som.'],
+      ['fix', 'O nome dos vídeos do YouTube na fila vem certinho do próprio YouTube, sem "Karaokê" e sem o número de notificações.'],
+      ['fix', 'Durante os anúncios do YouTube, o Palco avisa e a pontuação espera a música começar. *Cantar de novo* também vale para o YouTube.']
+    ] },
     { version: '1.7.1', date: 'outubro de 2026', items: [
       ['bug', 'A instalação da atualização agora roda de verdade: o Amethyst fecha, atualiza e abre de novo sozinho. Na 1.7.0 ele fechava e não voltava.'],
       ['fix', 'O Amethyst só fecha depois de confirmar que a instalação começou. Se algo impedir, ele continua aberto e avisa.']

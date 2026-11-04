@@ -1,5 +1,5 @@
 // Amethyst: processo principal (janela, biblioteca, arquivos de vídeo).
-const { app, BrowserWindow, ipcMain, dialog, protocol, session, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, session, shell, screen, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -287,6 +287,16 @@ app.whenReady().then(async () => {
     await fsp.writeFile(file, JSON.stringify({ synced: data.synced || null, plain: data.plain || [], offset: +data.offset || 0, source: data.source || 'manual', aligned: !!data.aligned }));
   });
   // LRCLIB (lrclib.net): base aberta de letras, muitas com o tempo de cada linha.
+  // Nome certo de um vídeo do YouTube (para a fila), pelo oEmbed público do próprio YouTube.
+  ipcMain.handle('yt:info', async (_, id) => {
+    if (!/^[\w-]{11}$/.test(String(id))) return null;
+    try {
+      const r = await net.fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { signal: AbortSignal.timeout(5000) });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return { title: String(j.title || ''), author: String(j.author_name || '') };
+    } catch { return null; }
+  });
   ipcMain.handle('lyrics:fetch', async (_, id) => {
     const song = songOf(id);
     if (!song) return null;
