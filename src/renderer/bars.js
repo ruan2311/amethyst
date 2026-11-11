@@ -157,7 +157,7 @@
           pill(x0, y, x1 - x0);
           if (G && G.lit) {
             g.globalAlpha = 0.35 + 0.65 * G.lit; g.fillStyle = lit;
-            if (G.lit >= 0.85) { g.shadowColor = '#ff2d55'; g.shadowBlur = 12 * G.lit; }
+            // sem sombra nas barrinhas (são muitas e o blur é caro); o brilho vem da cor
           } else g.fillStyle = G ? 'rgba(255,77,109,.18)' : 'rgba(255,255,255,.07)';
           g.fill();
           g.restore();
@@ -181,7 +181,7 @@
       g.beginPath(); g.moveTo(cx, pad * 0.5); g.lineTo(cx, h - pad * 0.5); g.stroke();
       if (this.voice != null) {
         const y = yOf(this.voice);
-        g.fillStyle = '#fff'; g.shadowColor = '#b9a6ff'; g.shadowBlur = 14;
+        g.fillStyle = '#fff'; g.shadowColor = '#b9a6ff'; g.shadowBlur = perf() ? 2 : 14;
         g.beginPath(); g.moveTo(cx + bh * 0.9, y); g.lineTo(cx - bh * 0.5, y - bh * 0.7); g.lineTo(cx - bh * 0.5, y + bh * 0.7); g.closePath(); g.fill();
         g.shadowBlur = 0;
       }
@@ -202,7 +202,7 @@
         g.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
         g.lineJoin = 'round'; g.lineWidth = size * 0.16; g.strokeStyle = 'rgba(4,4,8,.85)';
         g.strokeText(G.text, x, y);
-        if (p.g >= 3) { g.shadowColor = G.color; g.shadowBlur = size * 0.45; }
+        if (p.g >= 3) { g.shadowColor = G.color; g.shadowBlur = perf() ? 2 : size * 0.45; }
         g.fillStyle = G.color;
         g.fillText(G.text, x, y);
         g.shadowBlur = 0; g.globalAlpha = 1;
@@ -211,14 +211,16 @@
     }
   }
 
+  const perf = () => document.body.classList.contains('perf-mode');
+
   // Liga o desenho a uma condição (só anima quando visível).
   KaraokeBars.prototype.run = function (isActive) {
     let last = performance.now();
     const frame = (now) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (isActive()) { this.step(dt); this.draw(); }
-      requestAnimationFrame(frame);
+      if (isActive() && !document.hidden) { this.step(dt); this.draw(); requestAnimationFrame(frame); }
+      else setTimeout(() => { last = performance.now(); requestAnimationFrame(frame); }, 250); // parado: só confere 4x por segundo
     };
     requestAnimationFrame(frame);
   };
